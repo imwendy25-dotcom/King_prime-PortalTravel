@@ -954,7 +954,7 @@ local function buildUI()
 	local windowScale = make("UIScale", {}, window)
 
 	rect(window, 0, 0, WW, WH, BG, 0.06)
-	brackets(window, 26, 24, R, 6, 1.5)
+	brackets(window, 306, 272, R, 6, 1.5)
 
 	local wHead = make("Frame", {
 		Size = UDim2.fromOffset(WW, 38),
