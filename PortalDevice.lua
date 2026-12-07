@@ -6,8 +6,6 @@ local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
 local Workspace = game:GetService("Workspace")
 local MarketplaceService = game:GetService("MarketplaceService")
-local HttpService = game:GetService("HttpService")
-local TeleportService = game:GetService("TeleportService")
 
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
@@ -134,7 +132,6 @@ local warp
 local burstAt
 local playAnim
 local openPortalTo
-local openGamePortal
 
 local portalFolder = Instance.new("Folder")
 portalFolder.Name = "CyberGauntletPortals"
@@ -527,10 +524,6 @@ local function buildUI()
 		return player:WaitForChild("PlayerGui")
 	end
 
-	-- which panel is showing: "HUB" | "INTER" (portal gun) | "OUTER" (game travel)
-	local section = "HUB"
-	local setSection
-
 	-----------------------------------------------------------------
 	-- screen gui
 	-----------------------------------------------------------------
@@ -616,10 +609,10 @@ local function buildUI()
 	end
 
 	-----------------------------------------------------------------
-	-- main panel  (INTERDIMENSIONAL: the portal gun controls)
+	-- main panel
 	-----------------------------------------------------------------
 
-	local PW, PH = 214, 378
+	local PW, PH = 214, 342
 
 	local panel = make("Frame", {
 		Name = "Panel",
@@ -649,9 +642,6 @@ local function buildUI()
 		Padding = UDim.new(0, 6),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, content)
-
-	-- corner bracket border (same as the player / teleport windows)
-	brackets(panel, PW, PH, R, 10, 2)
 
 	local function cell(h, order)
 		return make("Frame", {
@@ -936,7 +926,6 @@ local function buildUI()
 	local _, clearBtn = slantButton(content, "REMOVE PORTALS", 190, 30, R, R_DK, "F", 6)
 	local _, pointsBtn = slantButton(content, "TELEPORT", 190, 30, N, N_DK, "G", 7)
 	local _, playersBtn = slantButton(content, "PLAYERS", 190, 30, N, N_DK, "H", 8)
-	local _, hubBackBtn = slantButton(content, "TRAVEL HUB", 190, 30, N, N_DK, "T", 9)
 
 	bind(modeBtn.Activated, function()
 		cycleMode()
@@ -944,10 +933,6 @@ local function buildUI()
 
 	bind(clearBtn.Activated, function()
 		clearPortals()
-	end)
-
-	bind(hubBackBtn.Activated, function()
-		setSection("HUB")
 	end)
 
 	-----------------------------------------------------------------
@@ -969,7 +954,6 @@ local function buildUI()
 	local windowScale = make("UIScale", {}, window)
 
 	rect(window, 0, 0, WW, WH, BG, 0.06)
-	brackets(window, WW, WH, R, 10, 2)
 
 	local wHead = make("Frame", {
 		Size = UDim2.fromOffset(WW, 38),
@@ -1416,19 +1400,15 @@ local function buildUI()
 		end
 	end)
 
-	-- keyboard shortcuts for the windows + hub
+	-- keyboard shortcuts for the two windows
 	bind(UserInputService.InputBegan, function(input, gameProcessed)
 		if gameProcessed then return end
 		if not equipped then return end
 
-		if input.KeyCode == Enum.KeyCode.T then
-			setSection(section == "HUB" and "INTER" or "HUB")
-		elseif section == "INTER" then
-			if input.KeyCode == Enum.KeyCode.G then
-				setWindowOpen(not window.Visible)
-			elseif input.KeyCode == Enum.KeyCode.H then
-				setPlayersOpen(not pwin.Visible)
-			end
+		if input.KeyCode == Enum.KeyCode.G then
+			setWindowOpen(not window.Visible)
+		elseif input.KeyCode == Enum.KeyCode.H then
+			setPlayersOpen(not pwin.Visible)
 		end
 	end)
 
@@ -1450,992 +1430,6 @@ local function buildUI()
 	table.insert(xhParts, rect(crosshair, 25, 31, 14, 2, R_HI))
 
 	-----------------------------------------------------------------
-	-- TRAVEL HUB  (pick: interdimensional gun  /  outerdimensional games)
-	-----------------------------------------------------------------
-
-	local function smallButton(parent, x, y, w, h, label)
-		local holder = make("Frame", {
-			Position = UDim2.fromOffset(x, y),
-			Size = UDim2.fromOffset(w, h),
-			BackgroundTransparency = 1,
-		}, parent)
-
-		rect(holder, 0, 0, w, h, R_DK, 0.2)
-		brackets(holder, w, h, R, 6, 1.5)
-
-		return make("TextButton", {
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			Font = FONT,
-			TextSize = 12,
-			Text = label,
-			TextColor3 = R_HI,
-		}, holder)
-	end
-
-	local function placed(parent, label, x, y, w, h, accent, dark)
-		local holder, button = slantButton(parent, label, w, h, accent, dark)
-		holder.Position = UDim2.fromOffset(x, y)
-		return button
-	end
-
-	local function textBox(parent, x, y, w, h, placeholder)
-		local holder = make("Frame", {
-			Position = UDim2.fromOffset(x, y),
-			Size = UDim2.fromOffset(w, h),
-			BackgroundTransparency = 1,
-		}, parent)
-
-		rect(holder, 0, 0, w, h, N_DK, 0.1)
-		brackets(holder, w, h, N, 6, 1.5)
-
-		return make("TextBox", {
-			Position = UDim2.fromOffset(8, 0),
-			Size = UDim2.fromOffset(w - 16, h),
-			BackgroundTransparency = 1,
-			Font = FONT,
-			TextSize = 12,
-			TextColor3 = WHITE,
-			PlaceholderText = placeholder,
-			PlaceholderColor3 = DIM,
-			Text = "",
-			ClearTextOnFocus = false,
-			TextXAlignment = LEFT,
-		}, holder)
-	end
-
-	local HW, HH = 214, 214
-
-	local hubPanel = make("Frame", {
-		Name = "HubPanel",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 8, 0.5, 0),
-		Size = UDim2.fromOffset(HW, HH),
-		BackgroundTransparency = 1,
-		Active = true,
-		Visible = false,
-	}, gui)
-
-	local hubScale = make("UIScale", {}, hubPanel)
-
-	rect(hubPanel, 0, 0, HW, HH, BG, 0.1)
-
-	local hubContent = make("Frame", {
-		Size = UDim2.fromOffset(HW, HH),
-		BackgroundTransparency = 1,
-	}, hubPanel)
-
-	make("UIPadding", {
-		PaddingTop = UDim.new(0, 12),
-		PaddingLeft = UDim.new(0, 12),
-	}, hubContent)
-
-	make("UIListLayout", {
-		Padding = UDim.new(0, 6),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, hubContent)
-
-	brackets(hubPanel, HW, HH, R, 10, 2)
-
-	local function hubCell(h, order)
-		return make("Frame", {
-			LayoutOrder = order,
-			Size = UDim2.fromOffset(190, h),
-			BackgroundTransparency = 1,
-		}, hubContent)
-	end
-
-	local hHead = hubCell(34, 0)
-	text(hHead, "TravelSystem", 12, R, 0, 0, 190, 17, LEFT, TITLE)
-	text(hHead, "SELECT DESTINATION", 9, DIM, 0, 17, 150, 11, LEFT)
-	rect(hHead, 0, 32, 190, 1, R_MID)
-	rect(hHead, 0, 31, 56, 3, R)
-	makeDraggable(hHead, hubPanel)
-
-	local function hubCard(order, tag, title, sub, accent, dark, onPick)
-		local c = hubCell(62, order)
-		local parts = chamfer(c, 190, 62, 8, accent, 1.5, dark, 0.25)
-
-		text(c, tag, 9, accent, 14, 6, 100, 10)
-		text(c, title, 14, accent:Lerp(WHITE, 0.45), 14, 19, 170, 18, LEFT, FONT)
-		text(c, sub, 9, DIM, 14, 40, 170, 12)
-
-		local btn = make("TextButton", {
-			Size = UDim2.fromScale(1, 1),
-			BackgroundTransparency = 1,
-			AutoButtonColor = false,
-			Text = "",
-			ZIndex = 5,
-		}, c)
-
-		local hot = accent:Lerp(WHITE, 0.55)
-
-		bind(btn.MouseEnter, function()
-			recolor(parts, hot)
-		end)
-
-		bind(btn.MouseLeave, function()
-			recolor(parts, accent)
-		end)
-
-		bind(btn.Activated, onPick)
-	end
-
-	hubCard(1, "01 // LOCAL", "INTERDIMENSIONAL", "PORTAL GUN // THIS WORLD", R, R_DK, function()
-		toast("INTERDIMENSIONAL TRAVEL", R_HI)
-		setSection("INTER")
-	end)
-
-	hubCard(2, "02 // REMOTE", "OUTERDIMENSIONAL", "JOIN ANOTHER GAME", N, N_DK, function()
-		toast("OUTERDIMENSIONAL TRAVEL", N)
-		setSection("OUTER")
-	end)
-
-	text(hubCell(14, 3), "[T] OPEN / CLOSE HUB", 9, DIM, 0, 0, 190, 12)
-
-	-----------------------------------------------------------------
-	-- GAME TRAVEL WINDOW  (outerdimensional: look up, save, favorite, join)
-	-----------------------------------------------------------------
-
-	local GW, GH = 330, 462
-
-	local gwin = make("Frame", {
-		Name = "GameTravelWindow",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 8, 0.5, 0),
-		Size = UDim2.fromOffset(GW, GH),
-		BackgroundTransparency = 1,
-		Active = true,
-		Visible = false,
-	}, gui)
-
-	local gwinScale = make("UIScale", {}, gwin)
-
-	rect(gwin, 0, 0, GW, GH, BG, 0.06)
-	brackets(gwin, GW, GH, R, 10, 2)
-
-	local gHead = make("Frame", {
-		Size = UDim2.fromOffset(GW, 38),
-		BackgroundTransparency = 1,
-	}, gwin)
-
-	text(gHead, "GAME TRAVEL", 11, R_HI, 16, 0, 200, 38, LEFT, TITLE)
-	makeDraggable(gHead, gwin)
-
-	rect(gwin, 14, 38, GW - 28, 1, R_MID)
-	rect(gwin, 14, 37, 70, 3, R)
-
-	local gHubBtn = smallButton(gwin, GW - 84, 7, 38, 24, "HUB")
-	local gCloseBtn = smallButton(gwin, GW - 42, 7, 26, 24, "X")
-
-	-- place id box + search
-	local idBox = textBox(gwin, 14, 48, 196, 30, "PLACE ID OR GAME LINK")
-	local searchBtn = placed(gwin, "SEARCH", 216, 48, 100, 30, N, N_DK)
-
-	-- info screen (same look as the screen on the gun)
-	local screen = make("Frame", {
-		Position = UDim2.fromOffset(14, 84),
-		Size = UDim2.fromOffset(302, 128),
-		BackgroundColor3 = Color3.fromRGB(6, 8, 16),
-		BorderSizePixel = 0,
-		ClipsDescendants = true,
-	}, gwin)
-
-	make("UICorner", { CornerRadius = UDim.new(0, 8) }, screen)
-
-	make("UIGradient", {
-		Rotation = 90,
-		Color = ColorSequence.new(Color3.fromRGB(22, 8, 16), Color3.fromRGB(6, 12, 34)),
-	}, screen)
-
-	for i = 1, 4 do
-		rect(screen, 0, i * 25, 302, 1, NAVY_HI, 0.9)
-	end
-
-	rect(screen, 0, 0, 302, 20, Color3.fromRGB(58, 14, 18))
-	rect(screen, 0, 19, 302, 2, RED)
-	text(screen, "GAME INFO", 12, WHITE, 8, 2, 130, 16)
-
-	local gi = {}
-
-	gi.tag = text(screen, "", 10, RED_HI, 140, 3, 154, 14, RIGHT)
-
-	rect(screen, 8, 26, 288, 96, Color3.fromRGB(14, 18, 40), 0.1)
-	rect(screen, 8, 26, 3, 96, RED)
-
-	rect(screen, 16, 32, 72, 72, NAVY_HI)
-
-	gi.icon = make("ImageLabel", {
-		Position = UDim2.fromOffset(17, 33),
-		Size = UDim2.fromOffset(70, 70),
-		BackgroundColor3 = Color3.fromRGB(10, 12, 26),
-		BorderSizePixel = 0,
-		ScaleType = Enum.ScaleType.Crop,
-		Image = "",
-	}, screen)
-
-	gi.name = text(screen, "NO GAME LOADED", 14, RED_HI, 96, 30, 196, 18, LEFT, FONT)
-	gi.l1 = text(screen, "PLAYERS --", 11, WHITE, 96, 52, 196, 14)
-	gi.l2 = text(screen, "VISITS --", 11, WHITE, 96, 66, 196, 14)
-	gi.l3 = text(screen, "FAVORITES --", 11, WHITE, 96, 80, 196, 14)
-	gi.l4 = text(screen, "SERVER SIZE --", 11, NAVY_HI:Lerp(WHITE, 0.4), 96, 94, 196, 14)
-	gi.foot = text(screen, "SEARCH A PLACE ID TO BEGIN", 10, DIM, 16, 108, 276, 12)
-
-	gi.scan = rect(screen, 0, 0, 302, 3, WHITE, 0.85)
-
-	local scanOverlay = rect(screen, 0, 0, 302, 128, Color3.fromRGB(4, 4, 8), 0.1)
-	scanOverlay.ZIndex = 20
-	scanOverlay.Visible = false
-
-	local scanText = text(scanOverlay, "SCANNING", 16, RED_HI, 0, 50, 302, 26, Enum.TextXAlignment.Center)
-	scanText.ZIndex = 21
-
-	-- action buttons
-	local joinBtn = placed(gwin, "JOIN GAME", 14, 218, 148, 30, R, R_DK)
-	local serversBtn = placed(gwin, "SERVERS", 168, 218, 148, 30, N, N_DK)
-
-	local saveBtn = placed(gwin, "SAVE", 14, 254, 96, 30, R, R_DK)
-	local favBtn = placed(gwin, "FAVORITE", 116, 254, 96, 30, R, R_DK)
-	local thisBtn = placed(gwin, "THIS GAME", 218, 254, 98, 30, N, N_DK)
-
-	rect(gwin, 14, 292, GW - 28, 1, R_MID)
-
-	-- tabs: SAVED / FAVS / RECENT
-	local TABS = { "SAVED", "FAVS", "RECENT" }
-	local tabBtns = {}
-
-	for i, name in ipairs(TABS) do
-		tabBtns[name] = placed(gwin, name, 14 + (i - 1) * 103, 298, 96, 26, N, N_DK)
-	end
-
-	local gameList = make("ScrollingFrame", {
-		Position = UDim2.fromOffset(14, 330),
-		Size = UDim2.fromOffset(302, 98),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = R,
-		CanvasSize = UDim2.new(),
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		ScrollingDirection = Enum.ScrollingDirection.Y,
-	}, gwin)
-
-	make("UIListLayout", {
-		Padding = UDim.new(0, 4),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, gameList)
-
-	rect(gwin, 14, 434, GW - 28, 1, R_MID)
-	local gStatus = text(gwin, "", 10, N, 14, 440, GW - 28, 14)
-
-	local function setGStatus(message, color)
-		gStatus.Text = "/// " .. tostring(message)
-		gStatus.TextColor3 = color or N
-	end
-
-	-----------------------------------------------------------------
-	-- SERVER WINDOW  (pick a server by size)
-	-----------------------------------------------------------------
-
-	local SW, SH = 306, 340
-
-	local swin = make("Frame", {
-		Name = "ServersWindow",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 60, 0.5, 8),
-		Size = UDim2.fromOffset(SW, SH),
-		BackgroundTransparency = 1,
-		Active = true,
-		Visible = false,
-	}, gui)
-
-	local swinScale = make("UIScale", {}, swin)
-
-	rect(swin, 0, 0, SW, SH, BG, 0.06)
-	brackets(swin, SW, SH, R, 10, 2)
-
-	local sHead = make("Frame", {
-		Size = UDim2.fromOffset(SW, 38),
-		BackgroundTransparency = 1,
-	}, swin)
-
-	text(sHead, "SERVERS", 11, R_HI, 16, 0, 190, 38, LEFT, TITLE)
-	makeDraggable(sHead, swin)
-
-	rect(swin, 14, 38, SW - 28, 1, R_MID)
-	rect(swin, 14, 37, 70, 3, R)
-
-	local sCloseBtn = smallButton(swin, SW - 42, 7, 26, 24, "X")
-
-	local smallestBtn = placed(swin, "SMALLEST", 14, 48, 94, 28, N, N_DK)
-	local fullestBtn = placed(swin, "FULLEST", 106, 48, 94, 28, N, N_DK)
-	local randomBtn = placed(swin, "RANDOM", 198, 48, 94, 28, R, R_DK)
-
-	local jobBox = textBox(swin, 14, 84, 180, 28, "SERVER ID (JOB ID)")
-	local jobBtn = placed(swin, "JOIN ID", 200, 84, 92, 28, R, R_DK)
-
-	local sInfo = text(swin, "PICK A SORT TO LIST SERVERS", 10, DIM, 14, 120, SW - 28, 12)
-
-	local serverList = make("ScrollingFrame", {
-		Position = UDim2.fromOffset(14, 136),
-		Size = UDim2.fromOffset(SW - 28, SH - 136 - 34),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = R,
-		CanvasSize = UDim2.new(),
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		ScrollingDirection = Enum.ScrollingDirection.Y,
-	}, swin)
-
-	make("UIListLayout", {
-		Padding = UDim.new(0, 4),
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, serverList)
-
-	rect(swin, 14, SH - 28, SW - 28, 1, R_MID)
-	local sStatus = text(swin, "", 10, N, 14, SH - 22, SW - 28, 14)
-
-	local function setSStatus(message, color)
-		sStatus.Text = "/// " .. tostring(message)
-		sStatus.TextColor3 = color or N
-	end
-
-	-----------------------------------------------------------------
-	-- game travel: storage (saved games, favorites, recent)
-	-----------------------------------------------------------------
-
-	local SAVE_FILE = "PortalDevice_Games.json"
-	local store = { games = {}, recent = {} }
-
-	do
-		local loaded
-
-		if isfile and readfile then
-			pcall(function()
-				if isfile(SAVE_FILE) then
-					loaded = HttpService:JSONDecode(readfile(SAVE_FILE))
-				end
-			end)
-		end
-
-		if type(loaded) ~= "table" and type(env.__PortalDeviceStore) == "table" then
-			loaded = env.__PortalDeviceStore
-		end
-
-		if type(loaded) == "table" then
-			store.games = type(loaded.games) == "table" and loaded.games or {}
-			store.recent = type(loaded.recent) == "table" and loaded.recent or {}
-		end
-	end
-
-	local function saveStore()
-		env.__PortalDeviceStore = store
-
-		if writefile then
-			pcall(function()
-				writefile(SAVE_FILE, HttpService:JSONEncode(store))
-			end)
-		end
-	end
-
-	local function findSaved(id)
-		for index, entry in ipairs(store.games) do
-			if entry.id == id then
-				return entry, index
-			end
-		end
-
-		return nil, nil
-	end
-
-	local function addRecent(id, name)
-		for index = #store.recent, 1, -1 do
-			if store.recent[index].id == id then
-				table.remove(store.recent, index)
-			end
-		end
-
-		table.insert(store.recent, 1, { id = id, name = name })
-
-		while #store.recent > 12 do
-			table.remove(store.recent)
-		end
-	end
-
-	-----------------------------------------------------------------
-	-- game travel: web lookups (client only, needs an executor request function)
-	-----------------------------------------------------------------
-
-	local httpRequest = (syn and syn.request)
-		or (http and http.request)
-		or http_request
-		or request
-		or (fluxus and fluxus.request)
-
-	local function getJson(url)
-		if not httpRequest then
-			return nil, "NO HTTP SUPPORT"
-		end
-
-		local ok, res = pcall(httpRequest, { Url = url, Method = "GET" })
-
-		if not ok or type(res) ~= "table" then
-			return nil, "REQUEST FAILED"
-		end
-
-		if res.StatusCode and res.StatusCode ~= 200 then
-			return nil, "HTTP " .. tostring(res.StatusCode)
-		end
-
-		local okJson, data = pcall(function()
-			return HttpService:JSONDecode(res.Body)
-		end)
-
-		if not okJson then
-			return nil, "BAD RESPONSE"
-		end
-
-		return data
-	end
-
-	local function idStr(n)
-		return string.format("%.0f", n)
-	end
-
-	local function compact(n)
-		n = tonumber(n) or 0
-
-		if n >= 1e9 then
-			return string.format("%.1fB", n / 1e9)
-		elseif n >= 1e6 then
-			return string.format("%.1fM", n / 1e6)
-		elseif n >= 1e3 then
-			return string.format("%.1fK", n / 1e3)
-		end
-
-		return tostring(math.floor(n))
-	end
-
-	local function parseId(str)
-		local digits = string.match(tostring(str), "%d+")
-		return digits and tonumber(digits) or nil
-	end
-
-	local function fetchGame(placeId)
-		local result = { placeId = placeId }
-
-		local okP, product = pcall(function()
-			return MarketplaceService:GetProductInfo(placeId)
-		end)
-
-		if okP and type(product) == "table" then
-			result.name = tostring(product.Name or "UNKNOWN")
-			result.iconAsset = product.IconImageAssetId
-			result.updated = product.Updated
-		end
-
-		local uni = getJson("https://apis.roblox.com/universes/v1/places/" .. idStr(placeId) .. "/universe")
-
-		if uni and uni.universeId then
-			result.universeId = uni.universeId
-
-			local data = getJson("https://games.roblox.com/v1/games?universeIds=" .. idStr(uni.universeId))
-			local g = data and data.data and data.data[1]
-
-			if g then
-				result.name = g.name or result.name
-				result.playing = g.playing
-				result.visits = g.visits
-				result.favorites = g.favoritedCount
-				result.maxPlayers = g.maxPlayers
-				result.updated = g.updated or result.updated
-			end
-		end
-
-		if not result.name then
-			return nil, "GAME NOT FOUND"
-		end
-
-		return result
-	end
-
-	-----------------------------------------------------------------
-	-- game travel: logic
-	-----------------------------------------------------------------
-
-	local current          -- the game shown on the info screen
-	local tab = "SAVED"
-	local lookup           -- forward declaration (used by the list rows)
-
-	local function showInfo(data)
-		current = data
-
-		if not data then
-			gi.name.Text = "NO GAME LOADED"
-			gi.l1.Text = "PLAYERS --"
-			gi.l2.Text = "VISITS --"
-			gi.l3.Text = "FAVORITES --"
-			gi.l4.Text = "SERVER SIZE --"
-			gi.foot.Text = "SEARCH A PLACE ID TO BEGIN"
-			gi.icon.Image = ""
-			return
-		end
-
-		gi.name.Text = string.upper(data.name)
-		gi.l1.Text = "PLAYERS " .. (data.playing and compact(data.playing) or "--")
-		gi.l2.Text = "VISITS " .. (data.visits and compact(data.visits) or "--")
-		gi.l3.Text = "FAVORITES " .. (data.favorites and compact(data.favorites) or "--")
-		gi.l4.Text = "SERVER SIZE " .. (data.maxPlayers and tostring(data.maxPlayers) or "--")
-
-		local foot = "PLACE " .. idStr(data.placeId)
-
-		if data.updated then
-			foot = foot .. "   UPD " .. string.sub(tostring(data.updated), 1, 10)
-		end
-
-		gi.foot.Text = foot
-
-		if data.universeId then
-			gi.icon.Image = "rbxthumb://type=GameIcon&id=" .. idStr(data.universeId) .. "&w=150&h=150"
-		elseif data.iconAsset and data.iconAsset ~= 0 then
-			gi.icon.Image = "rbxassetid://" .. tostring(data.iconAsset)
-		else
-			gi.icon.Image = ""
-		end
-	end
-
-	local function refreshTag()
-		local saved = current and findSaved(current.placeId)
-
-		saveBtn.Text = saved and "UNSAVE" or "SAVE"
-		favBtn.Text = (saved and saved.fav) and "UNFAV" or "FAVORITE"
-
-		if saved and saved.fav then
-			gi.tag.Text = "* FAVORITE"
-			gi.tag.TextColor3 = WHITE
-		elseif saved then
-			gi.tag.Text = "SAVED"
-			gi.tag.TextColor3 = RED_HI
-		else
-			gi.tag.Text = ""
-		end
-	end
-
-	local function gameEntries()
-		local out = {}
-
-		if tab == "RECENT" then
-			for _, entry in ipairs(store.recent) do
-				local saved = findSaved(entry.id)
-
-				table.insert(out, {
-					id = entry.id,
-					name = entry.name,
-					fav = saved and saved.fav or false,
-				})
-			end
-		else
-			for _, entry in ipairs(store.games) do
-				if tab == "SAVED" or entry.fav then
-					table.insert(out, entry)
-				end
-			end
-
-			table.sort(out, function(a, b)
-				if (a.fav and true or false) ~= (b.fav and true or false) then
-					return a.fav and true or false
-				end
-
-				return string.lower(tostring(a.name)) < string.lower(tostring(b.name))
-			end)
-		end
-
-		return out
-	end
-
-	local function rebuildList()
-		for _, child in ipairs(gameList:GetChildren()) do
-			if not child:IsA("UIListLayout") then
-				child:Destroy()
-			end
-		end
-
-		for name, button in pairs(tabBtns) do
-			button.TextColor3 = name == tab and WHITE or N:Lerp(WHITE, 0.5)
-		end
-
-		local entries = gameEntries()
-
-		if #entries == 0 then
-			local empty = text(gameList, "NOTHING HERE YET", 10, DIM, 0, 0, 288, 20, LEFT)
-			empty.Size = UDim2.fromOffset(288, 20)
-			empty.LayoutOrder = 1
-			return
-		end
-
-		for index, entry in ipairs(entries) do
-			local label = (entry.fav and "* " or "") .. string.upper(tostring(entry.name))
-			local _, button = slantButton(gameList, label, 288, 26, entry.fav and R or N, entry.fav and R_DK or N_DK, nil, index)
-
-			button.TextTruncate = Enum.TextTruncate.AtEnd
-
-			bind(button.Activated, function()
-				idBox.Text = idStr(entry.id)
-				lookup(entry.id)
-			end)
-		end
-	end
-
-	local lookupToken = 0
-
-	lookup = function(placeId)
-		lookupToken += 1
-		local token = lookupToken
-
-		scanOverlay.Visible = true
-		setGStatus("SCANNING PLACE " .. idStr(placeId), N)
-
-		task.spawn(function()
-			local data, err = fetchGame(placeId)
-
-			if token ~= lookupToken then return end
-
-			scanOverlay.Visible = false
-
-			if not data then
-				showInfo(nil)
-				refreshTag()
-				setGStatus(err or "LOOKUP FAILED", R_HI)
-				toast("GAME NOT FOUND", R_HI)
-				return
-			end
-
-			showInfo(data)
-
-			addRecent(data.placeId, data.name)
-
-			local saved = findSaved(data.placeId)
-			if saved then
-				saved.name = data.name
-			end
-
-			saveStore()
-			refreshTag()
-			rebuildList()
-
-			setGStatus(string.upper(data.name) .. " LOADED", N)
-		end)
-	end
-
-	local function travel(placeId, jobId, name)
-		-- opens a portal in front of you; walking through it does the real teleport
-		if openGamePortal(placeId, jobId, name) then
-			swin.Visible = false
-			toast("PORTAL OPENED // " .. string.upper(tostring(name or idStr(placeId))), N)
-			setGStatus("WALK THROUGH THE PORTAL TO TRAVEL", N)
-		else
-			toast("NO CHARACTER", R_HI)
-			setGStatus("YOU NEED A CHARACTER TO OPEN A PORTAL", R_HI)
-		end
-	end
-
-	bind(TeleportService.TeleportInitFailed, function(_, _, message)
-		toast("TELEPORT FAILED", R_HI)
-		setGStatus(string.sub(string.upper(tostring(message)), 1, 44), R_HI)
-	end)
-
-	-- search ----------------------------------------------------------
-
-	local function runSearch()
-		local id = parseId(idBox.Text)
-
-		if not id then
-			toast("ENTER A PLACE ID", R_HI)
-			setGStatus("TYPE A PLACE ID OR PASTE A GAME LINK", R_HI)
-			return
-		end
-
-		lookup(id)
-	end
-
-	bind(searchBtn.Activated, runSearch)
-
-	bind(idBox.FocusLost, function(enterPressed)
-		if enterPressed then
-			runSearch()
-		end
-	end)
-
-	bind(thisBtn.Activated, function()
-		idBox.Text = idStr(game.PlaceId)
-		lookup(game.PlaceId)
-	end)
-
-	-- save / favorite -------------------------------------------------
-
-	bind(saveBtn.Activated, function()
-		if not current then
-			toast("LOOK UP A GAME FIRST", R_HI)
-			return
-		end
-
-		local saved, index = findSaved(current.placeId)
-
-		if saved then
-			table.remove(store.games, index)
-			toast("GAME REMOVED", R_HI)
-		else
-			table.insert(store.games, { id = current.placeId, name = current.name, fav = false })
-			toast("GAME SAVED", R_HI)
-		end
-
-		saveStore()
-		refreshTag()
-		rebuildList()
-	end)
-
-	bind(favBtn.Activated, function()
-		if not current then
-			toast("LOOK UP A GAME FIRST", R_HI)
-			return
-		end
-
-		local saved = findSaved(current.placeId)
-
-		if saved then
-			saved.fav = not saved.fav
-		else
-			table.insert(store.games, { id = current.placeId, name = current.name, fav = true })
-			saved = findSaved(current.placeId)
-		end
-
-		toast(saved.fav and "ADDED TO FAVORITES" or "REMOVED FROM FAVORITES", saved.fav and RED_HI or N)
-
-		saveStore()
-		refreshTag()
-		rebuildList()
-	end)
-
-	-- tabs ------------------------------------------------------------
-
-	for name, button in pairs(tabBtns) do
-		bind(button.Activated, function()
-			tab = name
-			rebuildList()
-		end)
-	end
-
-	-- join (tap twice to confirm so you never leave by accident) -------
-
-	local joinArmed = 0
-
-	local function disarmJoin()
-		joinArmed = 0
-		joinBtn.Text = "JOIN GAME"
-	end
-
-	bind(joinBtn.Activated, function()
-		if not current then
-			toast("LOOK UP A GAME FIRST", R_HI)
-			return
-		end
-
-		if joinArmed ~= 0 and os.clock() - joinArmed < 3 then
-			disarmJoin()
-			travel(current.placeId, nil, current.name)
-			return
-		end
-
-		joinArmed = os.clock()
-		joinBtn.Text = "TAP TO CONFIRM"
-
-		task.delay(3.05, function()
-			if joinArmed ~= 0 and os.clock() - joinArmed >= 3 then
-				disarmJoin()
-			end
-		end)
-	end)
-
-	-- servers ---------------------------------------------------------
-
-	local serverToken = 0
-
-	local function clearServerRows()
-		for _, child in ipairs(serverList:GetChildren()) do
-			if not child:IsA("UIListLayout") then
-				child:Destroy()
-			end
-		end
-	end
-
-	local function loadServers(order)
-		if not current then
-			setSStatus("LOOK UP A GAME FIRST", R_HI)
-			toast("LOOK UP A GAME FIRST", R_HI)
-			return
-		end
-
-		serverToken += 1
-		local token = serverToken
-
-		local placeId = current.placeId
-		local gameName = current.name
-
-		clearServerRows()
-		sInfo.Text = string.upper(gameName)
-		setSStatus("SCANNING SERVERS...", N)
-
-		task.spawn(function()
-			local sortOrder = order == "Asc" and "Asc" or "Desc"
-
-			local data, err = getJson(
-				"https://games.roblox.com/v1/games/" .. idStr(placeId)
-				.. "/servers/Public?sortOrder=" .. sortOrder
-				.. "&limit=100&excludeFullGames=true"
-			)
-
-			if token ~= serverToken then return end
-
-			if not data or type(data.data) ~= "table" then
-				setSStatus(err or "NO SERVER DATA", R_HI)
-				return
-			end
-
-			local list = {}
-
-			for _, server in ipairs(data.data) do
-				if (server.playing or 0) < (server.maxPlayers or math.huge) then
-					table.insert(list, server)
-				end
-			end
-
-			if order == "Random" then
-				for i = #list, 2, -1 do
-					local j = math.random(i)
-					list[i], list[j] = list[j], list[i]
-				end
-			end
-
-			if #list == 0 then
-				setSStatus("NO OPEN SERVERS FOUND", R_HI)
-				return
-			end
-
-			for index, server in ipairs(list) do
-				if index > 40 then break end
-
-				local ping = server.ping and tostring(math.floor(server.ping)) or "--"
-
-				local label = tostring(server.playing or 0) .. "/" .. tostring(server.maxPlayers or 0)
-					.. " PLAYERS   " .. ping .. " MS"
-
-				local _, button = slantButton(serverList, label, 262, 28, N, N_DK, nil, index)
-
-				bind(button.Activated, function()
-					travel(placeId, server.id, gameName)
-				end)
-			end
-
-			setSStatus(#list .. " OPEN SERVERS // TAP ONE TO JOIN", N)
-		end)
-	end
-
-	bind(smallestBtn.Activated, function()
-		loadServers("Asc")
-	end)
-
-	bind(fullestBtn.Activated, function()
-		loadServers("Desc")
-	end)
-
-	bind(randomBtn.Activated, function()
-		loadServers("Random")
-	end)
-
-	bind(jobBtn.Activated, function()
-		if not current then
-			toast("LOOK UP A GAME FIRST", R_HI)
-			return
-		end
-
-		local jobId = string.gsub(jobBox.Text, "%s", "")
-
-		if #jobId < 10 then
-			toast("ENTER A SERVER ID", R_HI)
-			setSStatus("PASTE A FULL SERVER (JOB) ID", R_HI)
-			return
-		end
-
-		travel(current.placeId, jobId, current.name)
-	end)
-
-	bind(serversBtn.Activated, function()
-		if not current then
-			toast("LOOK UP A GAME FIRST", R_HI)
-			return
-		end
-
-		swin.Visible = not swin.Visible
-
-		if swin.Visible then
-			sInfo.Text = string.upper(current.name)
-			setSStatus("PICK A SORT TO LIST SERVERS", DIM)
-		end
-	end)
-
-	bind(sCloseBtn.Activated, function()
-		swin.Visible = false
-	end)
-
-	bind(gCloseBtn.Activated, function()
-		setSection("HUB")
-	end)
-
-	bind(gHubBtn.Activated, function()
-		setSection("HUB")
-	end)
-
-	-- info screen animation
-	bind(RunService.RenderStepped, function()
-		if not gwin.Visible then return end
-
-		local t = os.clock()
-
-		gi.scan.Position = UDim2.fromOffset(0, (t * 60) % 128)
-
-		if scanOverlay.Visible then
-			scanText.Text = "SCANNING" .. string.rep(".", math.floor(t * 4) % 4)
-		end
-	end)
-
-	-----------------------------------------------------------------
-	-- section switching  (hub / interdimensional / outerdimensional)
-	-----------------------------------------------------------------
-
-	setSection = function(name)
-		section = name
-
-		hubPanel.Visible = name == "HUB"
-		panel.Visible = name == "INTER"
-		gwin.Visible = name == "OUTER"
-
-		if name ~= "INTER" then
-			setWindowOpen(false)
-			setPlayersOpen(false)
-		end
-
-		if name ~= "OUTER" then
-			swin.Visible = false
-		end
-
-		if name == "OUTER" then
-			refreshTag()
-			rebuildList()
-		end
-	end
-
-	-----------------------------------------------------------------
 	-- scaling for small screens
 	-----------------------------------------------------------------
 
@@ -2443,14 +1437,9 @@ local function buildUI()
 		local camera = Workspace.CurrentCamera
 		if not camera then return end
 
-		local viewY = camera.ViewportSize.Y
-
-		panelScale.Scale = math.clamp(viewY / 486, 0.5, 1)
-		hubScale.Scale = math.clamp(viewY / 290, 0.55, 1)
-		gwinScale.Scale = math.clamp(viewY / 520, 0.4, 1)
-		swinScale.Scale = math.clamp(viewY / 400, 0.45, 1)
-		windowScale.Scale = math.clamp(viewY / 340, 0.45, 1)
-		pwinScale.Scale = math.clamp(viewY / 380, 0.5, 1)
+		panelScale.Scale = math.clamp(camera.ViewportSize.Y / 440, 0.55, 1)
+		windowScale.Scale = math.clamp(camera.ViewportSize.Y / 340, 0.45, 1)
+		pwinScale.Scale = math.clamp(camera.ViewportSize.Y / 380, 0.5, 1)
 	end
 
 	applyScale()
@@ -2552,22 +1541,6 @@ local function buildUI()
 		closeWindow = function()
 			setWindowOpen(false)
 			setPlayersOpen(false)
-		end,
-		-- show whichever section was open last (hub the first time)
-		open = function()
-			setSection(section)
-		end,
-		-- hide every panel and window (unequip / respawn)
-		hideAll = function()
-			hubPanel.Visible = false
-			panel.Visible = false
-			gwin.Visible = false
-			swin.Visible = false
-			setWindowOpen(false)
-			setPlayersOpen(false)
-		end,
-		getSection = function()
-			return section
 		end,
 	}
 end
@@ -3605,12 +2578,10 @@ local function openPortal(slot, position, normal)
 
 	cueAt("Open", position)
 
-	if slot <= 2 then
-		toast(
-			slot == 1 and "A PORTAL OPENED" or "B PORTAL OPENED",
-			slot == 1 and RED_HI or NAVY_HI
-		)
-	end
+	toast(
+		slot == 1 and "A PORTAL OPENED" or "B PORTAL OPENED",
+		slot == 1 and RED_HI or NAVY_HI
+	)
 
 	return portal
 end
@@ -3852,102 +2823,6 @@ local function checkTeleport()
 		teleportThrough(first, second, root)
 	elseif inSecond and wantsIn(second, root, humanoid) then
 		teleportThrough(second, first, root)
-	end
-end
-
----------------------------------------------------------------------
--- GAME PORTAL  (outerdimensional travel: open a portal, walk through it)
----------------------------------------------------------------------
-
-local gameRift
-
-local function doGameTravel(placeId, jobId, name)
-	toast("TRAVELLING // " .. string.upper(tostring(name or placeId)), NAVY_HI)
-
-	local ok, err = pcall(function()
-		if jobId then
-			TeleportService:TeleportToPlaceInstance(placeId, jobId, player)
-		else
-			TeleportService:Teleport(placeId, player)
-		end
-	end)
-
-	if not ok then
-		toast("TELEPORT FAILED", RED_HI)
-		warn("[Portal Device] teleport failed: " .. tostring(err))
-	end
-end
-
-openGamePortal = function(placeId, jobId, name)
-	local character = player.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root then return false end
-
-	-- only one game portal at a time
-	if gameRift then
-		closePortal(gameRift.portal)
-		gameRift = nil
-	end
-
-	local look = flatten(root.CFrame.LookVector)
-	if look.Magnitude < 0.01 then look = Vector3.zAxis end
-	look = look.Unit
-
-	-- 7 studs in front of you, facing you (slot 3 so your A/B portals stay untouched)
-	local portal = openPortal(3, root.Position + look * 7, -look)
-
-	local rift = {
-		portal = portal,
-		placeId = placeId,
-		jobId = jobId,
-		name = name,
-	}
-
-	gameRift = rift
-
-	task.delay(CONFIG.PortalLifetime, function()
-		if gameRift == rift then
-			gameRift = nil
-		end
-
-		closePortal(portal)
-	end)
-
-	return true
-end
-
-local function checkGameRift()
-	local rift = gameRift
-	if not rift then return end
-
-	local portal = rift.portal
-
-	if not portal.alive or not portal.scale or portal.scale.Value < 0.8 then
-		return
-	end
-
-	local character = player.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-	if not root or not humanoid or humanoid.Health <= 0 then
-		return
-	end
-
-	if inZone(portal, root) and wantsIn(portal, root, humanoid) then
-		gameRift = nil
-
-		burstAt(portal.cf.Position, portal.color, 50)
-		cueAt("Teleport", portal.cf.Position)
-		warp(portal.color)
-
-		task.delay(0.5, function()
-			doGameTravel(rift.placeId, rift.jobId, rift.name)
-		end)
-
-		task.delay(1.5, function()
-			closePortal(portal)
-		end)
 	end
 end
 
@@ -4485,7 +3360,6 @@ end
 
 clearPortals = function()
 	tempPair = nil
-	gameRift = nil
 
 	for _, portal in ipairs(active) do
 		if portal.alive then
@@ -4503,9 +3377,6 @@ end
 bind(UserInputService.InputBegan, function(input, gameProcessed)
 	if gameProcessed or not equipped then return end
 
-	-- E / F only work while the interdimensional (portal gun) panel is open
-	if UI.getSection() ~= "INTER" then return end
-
 	if input.KeyCode == Enum.KeyCode.E then
 		cycleMode()
 	elseif input.KeyCode == Enum.KeyCode.F then
@@ -4519,9 +3390,7 @@ end)
 
 local function onEquip()
 	equipped = true
-
-	-- opens the travel hub (or whichever section you used last)
-	UI.open()
+	panel.Visible = true
 
 	applyTint(true)
 	refreshUI()
@@ -4545,7 +3414,8 @@ end
 
 local function onUnequip()
 	equipped = false
-	UI.hideAll()
+	panel.Visible = false
+	UI.closeWindow()
 	crosshair.Visible = false
 
 	applyTint(false)
@@ -4600,7 +3470,7 @@ end
 
 bind(player.CharacterAdded, function()
 	equipped = false
-	UI.hideAll()
+	panel.Visible = false
 	crosshair.Visible = false
 
 	applyTint(false)
@@ -4647,7 +3517,6 @@ bind(RunService.RenderStepped, function(dt)
 	end
 
 	checkTeleport()
-	checkGameRift()
 end)
 
 ---------------------------------------------------------------------
@@ -4704,4 +3573,4 @@ if player.Character then
 	giveGun()
 end
 
-print("[Portal Device] loaded. Equip it to open the Travel Hub | T hub | E mode (LINK/BLINK) | F clear portals | G teleport points | H players | Outerdimensional = join other games")
+print("[Portal Device] loaded. Tap/click = fire | E mode (LINK/BLINK) | F clear portals | G teleport points | H players | tap Portal A/B in the HUD to select a slot")
