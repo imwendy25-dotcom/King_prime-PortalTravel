@@ -51,9 +51,10 @@ local CONFIG = {
 	PortalTeleport = true,   -- true = open a portal, false = instant jump like before
 	PortalLifetime = 20,     -- seconds before an unused pair closes itself
 
-	-- Falling from a great height opens your SELECTED portal (A or B) under
-	-- your feet and drops you out of the OTHER placed portal. It also makes the
-	-- TELEPORT points / PLAYERS portal open under you instead of in front.
+	-- Falling from a great height: CLICK/TAP to open your SELECTED portal
+	-- (A or B) under your feet and drop out of the OTHER placed portal.
+	-- It also makes the TELEPORT points / PLAYERS portal open under you
+	-- instead of in front while you fall.
 	FallPortal = {
 		Enabled = true,
 		MinHeight = 35,    -- no ground within this many studs below you = "great height"
@@ -61,6 +62,18 @@ local CONFIG = {
 		Delay = 0.15,      -- seconds between the portal opening and you dropping through
 		Cooldown = 2,      -- seconds before it can trigger again
 	},
+
+	-- The device is worn at your waist (right hip) instead of held out.
+	-- pos = how far right / up / forward from your waist (negative Z = in front).
+	-- Tweak these if it sits too high, low, or far out.
+	Waist = {
+		Enabled = true,
+		R6  = { pos = Vector3.new(1.6, -0.6, -2.6), rot = Vector3.new(0, 0, 0) },
+		R15 = { pos = Vector3.new(1.6, -0.3, -2.6), rot = Vector3.new(0, 0, 0) },
+	},
+
+	-- How far past the portal edge you land (so you never land inside it).
+	ExitGap = 3,
 
 	-- "Pointer" = shoot where you click/tap. "Center" = shoot at screen center.
 	AimMode = "Pointer",
@@ -2204,7 +2217,7 @@ local function buildGun()
 		flashBall.Color = hot
 
 		orbLight.Color = orbColor
-		orbLight.Brightness = 1.2 + gun.charge * 4 + gun.flash * 5 + bootPulse * 2
+		orbLight.Brightness = 1.2 + gun.charge * 4 + gun.flash * 5
 
 		orbHubWeld.C0 = scaleCF(CFrame.new(0, TY + math.sin(t * 2) * 0.03, TZ))
 
@@ -2778,41 +2791,53 @@ teleportThrough = function(source, destination, root)
 
 	local localPosition = destination.cf:PointToObjectSpace(flipped.Position)
 
-	local depth = math.max(4, -localPosition.Z)
-	local x = 0
+	-- land OUTSIDE the walk-through zone so you never re-enter the portal
+	local gap = destination.rx + 0.5 + CONFIG.ExitGap
+	local flat = math.abs(destination.normal.Y) > 0.7
 
-	if math.abs(destination.normal.Y) <= 0.7 then
-		x = math.clamp(localPosition.X, -destination.rx * 0.4, destination.rx * 0.4)
-	end
-
-	local outputPosition = destination.cf:PointToWorldSpace(V(x, 0, -depth))
-
+	local outputPosition
 	local look
+	local outputVelocity
 
-	if math.abs(destination.normal.Y) <= 0.7 then
-		look = flatten(destination.normal)
-	else
-		look = flatten(flipped.LookVector)
+	if flat then
+		-- floor / ceiling portal: land BESIDE it, not on it
+		local side = flatten(flipped.LookVector)
 
-		if look.Magnitude < 0.2 then
-			look = flatten(root.CFrame.LookVector)
+		if side.Magnitude < 0.2 then
+			side = flatten(root.CFrame.LookVector)
 		end
-	end
 
-	if look.Magnitude < 0.01 then
-		look = Vector3.zAxis
-	end
+		if side.Magnitude < 0.01 then
+			side = Vector3.zAxis
+		end
 
-	local velocity = source.cf:VectorToObjectSpace(root.AssemblyLinearVelocity)
+		side = side.Unit
 
-	local outputVelocity = destination.cf:VectorToWorldSpace(
-		V(-velocity.X, velocity.Y, -velocity.Z)
-	)
+		outputPosition = destination.cf.Position + side * gap + destination.normal * 3.5
+		look = side
+		outputVelocity = side * 10
+	else
+		-- wall portal: land in front of it, past the zone
+		local x = math.clamp(localPosition.X, -destination.rx * 0.8, destination.rx * 0.8)
 
-	local forwardSpeed = outputVelocity:Dot(destination.normal)
+		outputPosition = destination.cf:PointToWorldSpace(V(x, 0, -math.max(gap, -localPosition.Z)))
+		look = flatten(destination.normal)
 
-	if forwardSpeed < 12 then
-		outputVelocity += destination.normal * (12 - forwardSpeed)
+		if look.Magnitude < 0.01 then
+			look = Vector3.zAxis
+		end
+
+		local velocity = source.cf:VectorToObjectSpace(root.AssemblyLinearVelocity)
+
+		outputVelocity = destination.cf:VectorToWorldSpace(
+			V(-velocity.X, velocity.Y, -velocity.Z)
+		)
+
+		local forwardSpeed = outputVelocity:Dot(destination.normal)
+
+		if forwardSpeed < 12 then
+			outputVelocity += destination.normal * (12 - forwardSpeed)
+		end
 	end
 
 	root.CFrame = CFrame.lookAt(outputPosition, outputPosition + look.Unit)
@@ -2889,45 +2914,51 @@ local function checkTeleport()
 end
 
 ---------------------------------------------------------------------
--- FALL PORTAL
--- Fall from a great height and your SELECTED portal (A or B) opens under
--- your feet, dropping you out of the OTHER placed portal.
+-- FALL PORTAL  (click / tap while falling from a great height)
+-- Your SELECTED portal (A or B) opens under your feet and you drop out of
+-- the OTHER placed portal. Called from fire() before a normal shot.
 -- (Teleporting to a point / player while falling is handled in
 -- openPortalTo above.)
 ---------------------------------------------------------------------
 
-local function checkFallPortal()
+local function tryFallDrop()
 	local cfg = CONFIG.FallPortal
 
 	if not cfg or not cfg.Enabled or not equipped or fallPortalBusy then
-		return
+		return false
 	end
 
 	local now = os.clock()
 
-	if now - lastFallPortal < cfg.Cooldown then return end
-	if now - state.lastTeleport < CONFIG.TeleportCooldown then return end
+	if now - lastFallPortal < cfg.Cooldown then return false end
+	if now - state.lastTeleport < CONFIG.TeleportCooldown then return false end
 
 	-- you come out of the other portal, so it has to be placed and open
 	local selected = state.nextSlot
 	local destination = portals[selected == 1 and 2 or 1]
 
 	if not (destination and destination.alive and destination.scale and destination.scale.Value >= 0.8) then
-		return
+		return false
 	end
 
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 
-	if not root or not humanoid or humanoid.Health <= 0 then return end
-	if not isFallingHigh(root, humanoid) then return end
+	if not root or not humanoid or humanoid.Health <= 0 then return false end
+	if not isFallingHigh(root, humanoid) then return false end
 
 	lastFallPortal = now
 	fallPortalBusy = true
 
 	-- the selected portal opens horizontally just under your feet
 	local floorPortal = openPortal(selected, root.Position - V(0, 4, 0), Vector3.yAxis)
+
+	if currentGun then
+		currentGun.lastShot = now
+		currentGun.release()
+		cue("Fire", currentGun.handle)
+	end
 
 	task.delay(cfg.Delay, function()
 		fallPortalBusy = false
@@ -2943,6 +2974,8 @@ local function checkFallPortal()
 			teleportThrough(floorPortal, destination, currentRoot)
 		end
 	end)
+
+	return true
 end
 
 ---------------------------------------------------------------------
@@ -2974,6 +3007,7 @@ local function animRestore()
 	end
 
 	anim.joints = nil
+	anim.gripWeld = nil
 
 	for _, track in pairs(anim.tracks) do
 		pcall(function()
@@ -3161,7 +3195,31 @@ local function animUpdate(dt, t)
 				)
 		end
 
-		if gun.tool.Grip ~= target then
+		-- wear it at the waist: re-aim the hand's grip weld at the torso
+		local character = player.Character
+		local waist = CONFIG.Waist
+		local waistPart = character
+			and (character:FindFirstChild("LowerTorso") or character:FindFirstChild("Torso"))
+		local gripWeld
+
+		if waist and waist.Enabled and equipped and waistPart then
+			gripWeld = anim.gripWeld
+
+			if not (gripWeld and gripWeld.Parent) then
+				gripWeld = character:FindFirstChild("RightGrip", true)
+				anim.gripWeld = gripWeld
+			end
+		end
+
+		if gripWeld and gripWeld:IsA("JointInstance") then
+			local data = anim.rig == "R6" and waist.R6 or waist.R15
+
+			gripWeld.Part0 = waistPart
+			gripWeld.C0 = CFrame.new(data.pos * gun.toolScale)
+				* CFrame.Angles(math.rad(data.rot.X), math.rad(data.rot.Y), math.rad(data.rot.Z))
+				* gun.baseGrip
+			gripWeld.C1 = target
+		elseif gun.tool.Grip ~= target then
 			gun.tool.Grip = target
 		end
 	end
@@ -3395,6 +3453,12 @@ local function fire()
 	local camera = Workspace.CurrentCamera
 	if not camera then return end
 
+	-- falling from a great height: this click opens your selected portal under you
+	if MODES[state.mode] == "LINK" and tryFallDrop() then
+		lastFire = now
+		return
+	end
+
 	local origin, direction = getAim()
 
 	local params = RaycastParams.new()
@@ -3522,15 +3586,6 @@ local function onEquip()
 		currentGun.hum = startHum(currentGun.handle)
 		currentGun.boot()
 		cue("Equip", currentGun.handle)
-
-		-- muzzle flash right as the gun snaps into place
-		local gun = currentGun
-
-		task.delay(0.3, function()
-			if equipped and currentGun == gun then
-				gun.flash = 0.8
-			end
-		end)
 	end
 
 	toast("PORTAL DEVICE ONLINE", RED_HI)
@@ -3641,7 +3696,6 @@ bind(RunService.RenderStepped, function(dt)
 	end
 
 	checkTeleport()
-	checkFallPortal()
 end)
 
 ---------------------------------------------------------------------
