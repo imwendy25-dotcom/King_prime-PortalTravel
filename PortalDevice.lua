@@ -64,17 +64,6 @@ local CONFIG = {
     	Lifetime = 3,   -- seconds the falling portal stays open before it closes
 	},
 
-	-- While the device is UNEQUIPPED it sits on your waist (a holster copy).
-	-- Equip it and it moves to your hand; unequip and it goes back.
-	-- pos = right / up / forward from your waist (negative Z = in front).
-	-- rot = degrees. Scale shrinks the holstered copy. Tweak if it clips.
-	Holster = {
-		Enabled = false,
-		Scale = 0.6,
-		R6  = { pos = Vector3.new(2.3, -1.4, 0.1), rot = Vector3.new(-90, 0, 0) },
-		R15 = { pos = Vector3.new(2.1, -0.9, 0), rot = Vector3.new(-90, 0, 0) },
-	},
-
 	-- How far past the portal edge you land (so you never land inside it).
 	ExitGap = 3,
 
@@ -2315,92 +2304,42 @@ end
 
 
 ---------------------------------------------------------------------
--- HOLSTER  (a copy of the device that sits on your waist while unequipped)
----------------------------------------------------------------------
-
-local function buildHolster(gun)
-	local cfg = CONFIG.Holster
-	local character = player.Character
-
-	if not cfg or not cfg.Enabled or not character then return nil end
-
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local isR6 = humanoid and humanoid.RigType == Enum.HumanoidRigType.R6
-	local waistPart = character:FindFirstChild("LowerTorso") or character:FindFirstChild("Torso")
-
-	if not waistPart then return nil end
-
-	-- copy the tool's parts into a plain model (a Tool in the character would equip itself)
-	local copy = gun.tool:Clone()
-	local model = Instance.new("Model")
-	model.Name = "PortalDeviceHolster"
-
-	for _, child in ipairs(copy:GetChildren()) do
-		child.Parent = model
-	end
-
-	copy:Destroy()
-
-	for _, item in ipairs(model:GetDescendants()) do
-		if item:IsA("SurfaceGui") or item:IsA("PointLight")
-			or item:IsA("ParticleEmitter") or item:IsA("Sound") then
-			item:Destroy()
-		elseif item:IsA("BasePart") then
-			item.Anchored = false
-			item.CanCollide = false
-			item.CanTouch = false
-			item.CanQuery = false
-			item.Massless = true
-		end
-	end
-
-	local handle = model:FindFirstChild("Handle")
-
-	if not handle then
-		model:Destroy()
-		return nil
-	end
-
-	model.PrimaryPart = handle
-
-	pcall(function()
-		model:ScaleTo(cfg.Scale or 1)
-	end)
-
-	local data = isR6 and cfg.R6 or cfg.R15
-
-	local weld = Instance.new("Weld")
-	weld.Name = "HolsterWeld"
-	weld.Part0 = waistPart
-	weld.Part1 = handle
-	weld.C0 = CFrame.new(data.pos * gun.toolScale)
-		* CFrame.Angles(math.rad(data.rot.X), math.rad(data.rot.Y), math.rad(data.rot.Z))
-	weld.Parent = handle
-
-	return model
-end
-
--- show the waist copy when unequipped, hide it when the gun is in your hand
-local function setHolster(visible)
-	local holster = currentGun and currentGun.holster
-	local character = player.Character
-
-	if not holster then return end
-
-	holster.Parent = (visible and character) or nil
-end
-
----------------------------------------------------------------------
 -- PORTAL VISUALS
 ---------------------------------------------------------------------
 
--- NOTE: if these never show up, the IDs are probably Decal ids, not Image ids.
--- The backup ring below fades in automatically if the images fail to load.
-local PORTAL_IMAGES = {
-	Center = "rbxassetid://107439713876638",
-	Outer = "rbxassetid://74449528950852",
-	Inner = "rbxassetid://121210352408484",
+-- These IDs are Decal IDs. An ImageLabel can't always display a Decal ID
+-- directly, so we use the thumbnail link (always works), then upgrade to the
+-- real image link in the background if the executor supports GetObjects.
+local PORTAL_IDS = {
+	Center = 107439713876638,
+	Outer = 74449528950852,
+	Inner = 121210352408484,
 }
+
+local PORTAL_IMAGES = {}
+
+for name, id in pairs(PORTAL_IDS) do
+	PORTAL_IMAGES[name] = "rbxthumb://type=Asset&id=" .. id .. "&w=420&h=420"
+
+	task.spawn(function()
+		local ok, texture = pcall(function()
+			local objects = game:GetObjects("rbxassetid://" .. id)
+			local object = objects and objects[1]
+
+			if object and (object:IsA("Decal") or object:IsA("Texture")) then
+				return object.Texture
+			end
+
+			if object and object:IsA("ImageLabel") then
+				return object.Image
+			end
+		end)
+
+		if ok and type(texture) == "string" and texture ~= "" then
+			PORTAL_IMAGES[name] = texture
+		end
+	end)
+end
 
 local function makePortalImages(face, accent)
 	local folder = Instance.new("Folder")
@@ -3001,13 +2940,6 @@ end
 ---------------------------------------------------------------------
 
 local function tryFallDrop()
-    local floorPortal = openPortal(selected, root.Position - V(0, 4, 0), Vector3.yAxis)
-
-task.delay(cfg.Lifetime, function()
-	closePortal(floorPortal)
-end)
-
-	
 	local cfg = CONFIG.FallPortal
 
 	if not cfg or not cfg.Enabled or not equipped or fallPortalBusy then
@@ -3039,6 +2971,11 @@ end)
 
 	-- the selected portal opens horizontally just under your feet
 	local floorPortal = openPortal(selected, root.Position - V(0, 4, 0), Vector3.yAxis)
+
+	-- close the falling portal after its lifetime
+	task.delay(cfg.Lifetime or 3, function()
+		closePortal(floorPortal)
+	end)
 
 	if currentGun then
 		currentGun.lastShot = now
@@ -3631,7 +3568,6 @@ end)
 local function onEquip()
 	equipped = true
 	panel.Visible = true
-	setHolster(false)
 
 	applyTint(true)
 	refreshUI()
@@ -3656,7 +3592,6 @@ end
 local function onUnequip()
 	equipped = false
 	panel.Visible = false
-	setHolster(true)
 	UI.closeWindow()
 	crosshair.Visible = false
 
@@ -3690,9 +3625,6 @@ local function giveGun()
 		pcall(function()
 			currentGun.tool:Destroy()
 
-			if currentGun.holster then
-				currentGun.holster:Destroy()
-			end
 		end)
 	end
 
@@ -3711,9 +3643,6 @@ local function giveGun()
 	gun.tool.Activated:Connect(fire)
 
 	gun.tool.Parent = backpack
-
-	gun.holster = buildHolster(gun)
-	setHolster(true)
 
 end
 
@@ -3804,9 +3733,6 @@ env.__PortalGunCleanup = function()
 		pcall(function()
 			currentGun.tool:Destroy()
 
-			if currentGun.holster then
-				currentGun.holster:Destroy()
-			end
 		end)
 	end
 
