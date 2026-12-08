@@ -56,11 +56,12 @@ local CONFIG = {
 	-- It also makes the TELEPORT points / PLAYERS portal open under you
 	-- instead of in front while you fall.
 	FallPortal = {
-		Enabled = true,
-		MinHeight = 35,    -- no ground within this many studs below you = "great height"
-		FallSpeed = 30,    -- studs/sec downward before a fall counts
-		Delay = 0.15,      -- seconds between the portal opening and you dropping through
-		Cooldown = 2,      -- seconds before it can trigger again
+	    Enabled = true,
+    	MinHeight = 35,
+     	FallSpeed = 30,
+	    Delay = 0.15,
+    	Cooldown = 2,
+    	Lifetime = 3,   -- seconds the falling portal stays open before it closes
 	},
 
 	-- While the device is UNEQUIPPED it sits on your waist (a holster copy).
@@ -68,7 +69,7 @@ local CONFIG = {
 	-- pos = right / up / forward from your waist (negative Z = in front).
 	-- rot = degrees. Scale shrinks the holstered copy. Tweak if it clips.
 	Holster = {
-		Enabled = true,
+		Enabled = false,
 		Scale = 0.6,
 		R6  = { pos = Vector3.new(2.3, -1.4, 0.1), rot = Vector3.new(-90, 0, 0) },
 		R15 = { pos = Vector3.new(2.1, -0.9, 0), rot = Vector3.new(-90, 0, 0) },
@@ -3000,6 +3001,13 @@ end
 ---------------------------------------------------------------------
 
 local function tryFallDrop()
+    local floorPortal = openPortal(selected, root.Position - V(0, 4, 0), Vector3.yAxis)
+
+task.delay(cfg.Lifetime, function()
+	closePortal(floorPortal)
+end)
+
+	
 	local cfg = CONFIG.FallPortal
 
 	if not cfg or not cfg.Enabled or not equipped or fallPortalBusy then
