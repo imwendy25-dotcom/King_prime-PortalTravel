@@ -51,6 +51,18 @@ local CONFIG = {
 	PortalTeleport = true,   -- true = open a portal, false = instant jump like before
 	PortalLifetime = 20,     -- seconds before an unused pair closes itself
 
+	-- NEW: a portal opens under your feet when you jump or fall and drops you
+	-- out of one of your placed portals (B first, then A).
+	-- Needs the device equipped and at least one placed portal.
+	FallPortal = {
+		Enabled = true,
+		OnJump = true,     -- jumping opens the floor portal
+		OnFall = true,     -- falling fast opens the floor portal
+		FallSpeed = 25,    -- studs/sec downward before a fall counts (walking off a small ledge won't)
+		Delay = 0.2,       -- seconds between the floor portal opening and you dropping through
+		Cooldown = 2,      -- seconds before it can trigger again
+	},
+
 	-- "Pointer" = shoot where you click/tap. "Center" = shoot at screen center.
 	AimMode = "Pointer",
 
@@ -69,8 +81,7 @@ local CONFIG = {
 			Enabled = true,
 			Intensity = 1,     -- 0 = off, 1 = normal, 2 = extra wild
 			ArmRaise = 0,      -- raise the arm if it hangs low (try 1.4)
-			DrawSpin = true,   -- gun does a flip when you equip it
-			GunFX = true,      -- recoil + flips on the gun itself (works on R15 too)
+			GunFX = true,      -- smooth equip / mode change + recoil on the gun itself (works on R15 too)
 		},
 		R15 = {
 			Idle = "",      -- loops while the device is equipped
@@ -539,7 +550,7 @@ local function buildUI()
 	-- toast  ( /// MESSAGE /// banner with hazard cap )
 	-----------------------------------------------------------------
 
-    local toastGroup = make("CanvasGroup", {
+	local toastGroup = make("CanvasGroup", {
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0.08, 0),
 		Size = UDim2.fromOffset(320, 36),
@@ -804,15 +815,18 @@ local function buildUI()
 	local g1 = arcGradient(s1)
 	local g2 = arcGradient(s2)
 
+	-- center core
 	local core = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromOffset(BX, BY),
-		Size = UDim2.fromOffset(10, 10),
-		Rotation = 45,
-		BackgroundColor3 = N,
-		BorderSizePixel = 0,
-	}, blinkUI.holder)
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromOffset(BX, BY),
+	Size = UDim2.fromOffset(10, 10),
+	Rotation = 0,
+	BackgroundColor3 = N,
+	BorderSizePixel = 0,
+}, blinkUI.holder)
 
+make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, core)
+	
 	local dots = {}
 	for i = 1, 6 do
 		dots[i] = make("Frame", {
@@ -2348,7 +2362,7 @@ local function makePortalImages(face, accent)
 		{ name = "Center", image = PORTAL_IMAGES.Center, size = 0.62, depth = 0.06, speed = 45 },
 	}
 
-		for _, data in ipairs(settings) do
+	for _, data in ipairs(settings) do
 		local part = Instance.new("Part")
 		part.Name = data.name .. "Layer"
 		part.Anchored = true
@@ -2829,6 +2843,85 @@ local function checkTeleport()
 end
 
 ---------------------------------------------------------------------
+-- FALL / JUMP PORTAL
+-- Jump or fall fast and a portal opens under your feet, dropping you
+-- out of one of your placed portals (B first, then A).
+-- The floor portal is temporary and is not one of your A/B slots.
+---------------------------------------------------------------------
+
+local lastFallPortal = 0
+local fallPortalBusy = false
+
+local function checkFallPortal()
+	local cfg = CONFIG.FallPortal
+
+	if not cfg or not cfg.Enabled or not equipped or fallPortalBusy then
+		return
+	end
+
+	local now = os.clock()
+
+	if now - lastFallPortal < cfg.Cooldown then return end
+	if now - state.lastTeleport < CONFIG.TeleportCooldown then return end
+
+	-- where you come out: portal B if it's open, otherwise portal A
+	local destination = portals[2]
+
+	if not (destination and destination.alive) then
+		destination = portals[1]
+	end
+
+	if not (destination and destination.alive and destination.scale and destination.scale.Value >= 0.8) then
+		return
+	end
+
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+	if not root or not humanoid or humanoid.Health <= 0 then return end
+
+	local humanoidState = humanoid:GetState()
+
+	local jumped = cfg.OnJump and humanoidState == Enum.HumanoidStateType.Jumping
+
+	local falling = cfg.OnFall
+		and humanoidState == Enum.HumanoidStateType.Freefall
+		and root.AssemblyLinearVelocity.Y < -cfg.FallSpeed
+
+	if not (jumped or falling) then return end
+
+	lastFallPortal = now
+	fallPortalBusy = true
+
+	-- open a horizontal portal just under your feet (not registered as A or B)
+	local feet = root.Position - V(0, 3, 0)
+	local floorPortal = createPortal(destination.slot == 1 and 2 or 1, feet, Vector3.yAxis)
+
+	cueAt("Open", feet)
+
+	task.delay(cfg.Delay, function()
+		fallPortalBusy = false
+
+		local char = player.Character
+		local currentRoot = char and char:FindFirstChild("HumanoidRootPart")
+		local currentHumanoid = char and char:FindFirstChildOfClass("Humanoid")
+
+		if floorPortal.alive
+			and destination.alive
+			and currentRoot
+			and currentHumanoid
+			and currentHumanoid.Health > 0 then
+			teleportThrough(floorPortal, destination, currentRoot)
+		end
+
+		task.delay(0.8, function()
+			closePortal(floorPortal)
+		end)
+	end)
+end
+
+---------------------------------------------------------------------
 -- ANIMATIONS
 -- R6  : procedural (we offset the arm / torso joints every frame)
 -- R15 : plays the animation IDs from CONFIG.Animations.R15
@@ -3002,30 +3095,18 @@ local function animUpdate(dt, t)
 	local cfg = CONFIG.Animations.R6
 	local k = cfg.Intensity or 1
 
-	-- DRAW: arm snaps up from the hip with an overshoot, gun does a full flip
-	local equipA = math.clamp((t - anim.equipAt) / 0.5, 0, 1)
-	local equipEase = TweenService:GetValue(equipA, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	-- EQUIP: arm and gun ease up smoothly (no overshoot, no spin)
+	local equipA = math.clamp((t - anim.equipAt) / 0.6, 0, 1)
+	local equipEase = TweenService:GetValue(equipA, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
 	local lowered = 1 - equipEase
-
-	local drawSpin = 0
-
-	if cfg.DrawSpin then
-		drawSpin = TweenService:GetValue(equipA, Enum.EasingStyle.Quad, Enum.EasingDirection.Out) * math.pi * 2
-	end
 
 	-- FIRE: sharp recoil that dies off
 	local fireAge = t - anim.fireAt
 	local kick = fireAge < 1.2 and math.exp(-fireAge * 10) or 0
 
-	-- MODE SWITCH: gun flip + arm lift
-	local flipA = math.clamp((t - anim.twirlAt) / 0.7, 0, 1)
-	local flip = 0
-
-	if flipA > 0 and flipA < 1 then
-		flip = TweenService:GetValue(flipA, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut) * math.pi * 2
-	end
-
-	local flipLift = math.sin(flipA * math.pi)
+	-- MODE SWITCH: simple smooth dip and return (no flip)
+	local switchA = math.clamp((t - anim.twirlAt) / 0.4, 0, 1)
+	local switchDip = math.sin(switchA * math.pi)
 
 	-- TELEPORT: quick shiver
 	local tpAge = t - anim.tpAt
@@ -3035,7 +3116,7 @@ local function animUpdate(dt, t)
 	local swayA = math.sin(t * 1.7) * 0.04 * k
 	local swayB = math.cos(t * 1.15) * 0.03 * k
 
-	-- gun itself (recoil pull + flips). Works on R6 and R15.
+	-- gun itself (smooth equip, mode change dip, recoil). Works on R6 and R15.
 	local gun = currentGun
 
 	if gun and gun.tool and gun.baseGrip then
@@ -3043,9 +3124,12 @@ local function animUpdate(dt, t)
 
 		if equipped and cfg.GunFX then
 			target = gun.baseGrip
-				* CFrame.new(0, 0, 0.45 * kick * k * gun.toolScale)
-				* CFrame.Angles(math.rad(14 * kick * k), 0, 0)
-				* CFrame.Angles(0, 0, drawSpin + flip)
+				* CFrame.new(
+					0,
+					(-0.5 * lowered - 0.15 * switchDip) * gun.toolScale,
+					0.45 * kick * k * gun.toolScale
+				)
+				* CFrame.Angles(math.rad(14 * kick * k - 20 * lowered + 8 * switchDip), 0, 0)
 		end
 
 		if gun.tool.Grip ~= target then
@@ -3079,11 +3163,11 @@ local function animUpdate(dt, t)
 		local raise = cfg.ArmRaise
 			- lowered * 1.4
 			+ kick * 0.4 * k
-			+ flipLift * 0.3
+			+ switchDip * 0.15
 			+ swayA
 			+ shake * 0.1 * k
 
-		local side = swayB + flipLift * 0.1
+		local side = swayB + switchDip * 0.05
 
 		apply(
 			joints.right,
@@ -3093,7 +3177,7 @@ local function animUpdate(dt, t)
 
 	-- left arm: relaxed guard that flares out for balance on recoil
 	if joints.left then
-		local raise = -(0.3 * equipEase) - flipLift * 0.2
+		local raise = -(0.3 * equipEase) - switchDip * 0.1
 		local out = -kick * 0.45 * k + swayA
 
 		apply(
@@ -3519,6 +3603,7 @@ bind(RunService.RenderStepped, function(dt)
 	end
 
 	checkTeleport()
+	checkFallPortal()
 end)
 
 ---------------------------------------------------------------------
