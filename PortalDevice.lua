@@ -51,15 +51,14 @@ local CONFIG = {
 	PortalTeleport = true,   -- true = open a portal, false = instant jump like before
 	PortalLifetime = 20,     -- seconds before an unused pair closes itself
 
-	-- NEW: a portal opens under your feet when you jump or fall and drops you
-	-- out of one of your placed portals (B first, then A).
-	-- Needs the device equipped and at least one placed portal.
+	-- Falling from a great height opens your SELECTED portal (A or B) under
+	-- your feet and drops you out of the OTHER placed portal. It also makes the
+	-- TELEPORT points / PLAYERS portal open under you instead of in front.
 	FallPortal = {
 		Enabled = true,
-		OnJump = true,     -- jumping opens the floor portal
-		OnFall = true,     -- falling fast opens the floor portal
-		FallSpeed = 25,    -- studs/sec downward before a fall counts (walking off a small ledge won't)
-		Delay = 0.2,       -- seconds between the floor portal opening and you dropping through
+		MinHeight = 35,    -- no ground within this many studs below you = "great height"
+		FallSpeed = 30,    -- studs/sec downward before a fall counts
+		Delay = 0.15,      -- seconds between the portal opening and you dropping through
 		Cooldown = 2,      -- seconds before it can trigger again
 	},
 
@@ -815,18 +814,18 @@ local function buildUI()
 	local g1 = arcGradient(s1)
 	local g2 = arcGradient(s2)
 
-	-- center core
+	-- center core: a circle
 	local core = make("Frame", {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromOffset(BX, BY),
-	Size = UDim2.fromOffset(10, 10),
-	Rotation = 0,
-	BackgroundColor3 = N,
-	BorderSizePixel = 0,
-}, blinkUI.holder)
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(BX, BY),
+		Size = UDim2.fromOffset(10, 10),
+		Rotation = 0,
+		BackgroundColor3 = N,
+		BorderSizePixel = 0,
+	}, blinkUI.holder)
 
-make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, core)
-	
+	make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, core)
+
 	local dots = {}
 	for i = 1, 6 do
 		dots[i] = make("Frame", {
@@ -2693,18 +2692,46 @@ end
 ---------------------------------------------------------------------
 
 local tempPair
+local teleportThrough
+
+local lastFallPortal = 0
+local fallPortalBusy = false
+
+-- true while you are in freefall, dropping fast, with no ground close below
+local function isFallingHigh(root, humanoid)
+	local cfg = CONFIG.FallPortal
+
+	if not cfg or not cfg.Enabled then return false end
+	if humanoid:GetState() ~= Enum.HumanoidStateType.Freefall then return false end
+	if root.AssemblyLinearVelocity.Y > -cfg.FallSpeed then return false end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { player.Character, portalFolder }
+
+	return Workspace:Raycast(root.Position, V(0, -cfg.MinHeight, 0), params) == nil
+end
 
 openPortalTo = function(destCF, color)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root then return false end
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root or not humanoid then return false end
 
 	local look = flatten(root.CFrame.LookVector)
 	if look.Magnitude < 0.01 then look = Vector3.zAxis end
 	look = look.Unit
 
-	-- A: 7 studs in front of you, facing you
-	local a = openPortal(1, root.Position + look * 7, -look)
+	local fallingHigh = isFallingHigh(root, humanoid)
+
+	-- A: 7 studs in front of you facing you, or under your feet if you are falling
+	local a
+
+	if fallingHigh then
+		a = openPortal(1, root.Position - V(0, 4, 0), Vector3.yAxis)
+	else
+		a = openPortal(1, root.Position + look * 7, -look)
+	end
 
 	-- B: at the destination, you pop out in front of it
 	local destLook = flatten(destCF.LookVector)
@@ -2716,6 +2743,25 @@ openPortalTo = function(destCF, color)
 	local pair = { a, b }
 	tempPair = pair
 
+	-- falling from a great height: drop straight through the portal under you
+	if fallingHigh then
+		local startedAt = os.clock()
+
+		lastFallPortal = startedAt
+		fallPortalBusy = true
+
+		task.delay(CONFIG.FallPortal.Delay, function()
+			fallPortalBusy = false
+
+			local char = player.Character
+			local currentRoot = char and char:FindFirstChild("HumanoidRootPart")
+
+			if currentRoot and state.lastTeleport < startedAt and a.alive and b.alive then
+				teleportThrough(a, b, currentRoot)
+			end
+		end)
+	end
+
 	task.delay(CONFIG.PortalLifetime, function()
 		closePortal(a)
 		closePortal(b)
@@ -2725,7 +2771,7 @@ openPortalTo = function(destCF, color)
 	return true
 end
 
-local function teleportThrough(source, destination, root)
+teleportThrough = function(source, destination, root)
 	local relative = source.cf:ToObjectSpace(root.CFrame)
 
 	local flipped = destination.cf * CFrame.Angles(0, math.pi, 0) * relative
@@ -2843,14 +2889,12 @@ local function checkTeleport()
 end
 
 ---------------------------------------------------------------------
--- FALL / JUMP PORTAL
--- Jump or fall fast and a portal opens under your feet, dropping you
--- out of one of your placed portals (B first, then A).
--- The floor portal is temporary and is not one of your A/B slots.
+-- FALL PORTAL
+-- Fall from a great height and your SELECTED portal (A or B) opens under
+-- your feet, dropping you out of the OTHER placed portal.
+-- (Teleporting to a point / player while falling is handled in
+-- openPortalTo above.)
 ---------------------------------------------------------------------
-
-local lastFallPortal = 0
-local fallPortalBusy = false
 
 local function checkFallPortal()
 	local cfg = CONFIG.FallPortal
@@ -2864,12 +2908,9 @@ local function checkFallPortal()
 	if now - lastFallPortal < cfg.Cooldown then return end
 	if now - state.lastTeleport < CONFIG.TeleportCooldown then return end
 
-	-- where you come out: portal B if it's open, otherwise portal A
-	local destination = portals[2]
-
-	if not (destination and destination.alive) then
-		destination = portals[1]
-	end
+	-- you come out of the other portal, so it has to be placed and open
+	local selected = state.nextSlot
+	local destination = portals[selected == 1 and 2 or 1]
 
 	if not (destination and destination.alive and destination.scale and destination.scale.Value >= 0.8) then
 		return
@@ -2880,44 +2921,27 @@ local function checkFallPortal()
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 
 	if not root or not humanoid or humanoid.Health <= 0 then return end
-
-	local humanoidState = humanoid:GetState()
-
-	local jumped = cfg.OnJump and humanoidState == Enum.HumanoidStateType.Jumping
-
-	local falling = cfg.OnFall
-		and humanoidState == Enum.HumanoidStateType.Freefall
-		and root.AssemblyLinearVelocity.Y < -cfg.FallSpeed
-
-	if not (jumped or falling) then return end
+	if not isFallingHigh(root, humanoid) then return end
 
 	lastFallPortal = now
 	fallPortalBusy = true
 
-	-- open a horizontal portal just under your feet (not registered as A or B)
-	local feet = root.Position - V(0, 3, 0)
-	local floorPortal = createPortal(destination.slot == 1 and 2 or 1, feet, Vector3.yAxis)
-
-	cueAt("Open", feet)
+	-- the selected portal opens horizontally just under your feet
+	local floorPortal = openPortal(selected, root.Position - V(0, 4, 0), Vector3.yAxis)
 
 	task.delay(cfg.Delay, function()
 		fallPortalBusy = false
 
 		local char = player.Character
 		local currentRoot = char and char:FindFirstChild("HumanoidRootPart")
-		local currentHumanoid = char and char:FindFirstChildOfClass("Humanoid")
 
-		if floorPortal.alive
-			and destination.alive
-			and currentRoot
-			and currentHumanoid
-			and currentHumanoid.Health > 0 then
+		-- skip if something else already teleported you in the meantime
+		if currentRoot
+			and state.lastTeleport < now
+			and floorPortal.alive
+			and destination.alive then
 			teleportThrough(floorPortal, destination, currentRoot)
 		end
-
-		task.delay(0.8, function()
-			closePortal(floorPortal)
-		end)
 	end)
 end
 
@@ -3095,10 +3119,11 @@ local function animUpdate(dt, t)
 	local cfg = CONFIG.Animations.R6
 	local k = cfg.Intensity or 1
 
-	-- EQUIP: arm and gun ease up smoothly (no overshoot, no spin)
-	local equipA = math.clamp((t - anim.equipAt) / 0.6, 0, 1)
-	local equipEase = TweenService:GetValue(equipA, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
-	local lowered = 1 - equipEase
+	-- DRAW: quick-draw from the hip. The gun starts low and tilted back,
+	-- whips up fast, overshoots a little and snaps into place.
+	local equipA = math.clamp((t - anim.equipAt) / 0.5, 0, 1)
+	local equipEase = TweenService:GetValue(equipA, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	local lowered = 1 - TweenService:GetValue(equipA, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
 	-- FIRE: sharp recoil that dies off
 	local fireAge = t - anim.fireAt
@@ -3125,11 +3150,15 @@ local function animUpdate(dt, t)
 		if equipped and cfg.GunFX then
 			target = gun.baseGrip
 				* CFrame.new(
-					0,
-					(-0.5 * lowered - 0.15 * switchDip) * gun.toolScale,
-					0.45 * kick * k * gun.toolScale
+					0.35 * lowered * gun.toolScale,
+					(-0.9 * lowered - 0.15 * switchDip) * gun.toolScale,
+					(0.45 * kick * k + 0.5 * lowered) * gun.toolScale
 				)
-				* CFrame.Angles(math.rad(14 * kick * k - 20 * lowered + 8 * switchDip), 0, 0)
+				* CFrame.Angles(
+					math.rad(14 * kick * k - 70 * lowered + 8 * switchDip),
+					math.rad(25 * lowered),
+					math.rad(-20 * lowered)
+				)
 		end
 
 		if gun.tool.Grip ~= target then
@@ -3493,6 +3522,15 @@ local function onEquip()
 		currentGun.hum = startHum(currentGun.handle)
 		currentGun.boot()
 		cue("Equip", currentGun.handle)
+
+		-- muzzle flash right as the gun snaps into place
+		local gun = currentGun
+
+		task.delay(0.3, function()
+			if equipped and currentGun == gun then
+				gun.flash = 0.8
+			end
+		end)
 	end
 
 	toast("PORTAL DEVICE ONLINE", RED_HI)
