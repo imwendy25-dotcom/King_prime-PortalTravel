@@ -63,13 +63,15 @@ local CONFIG = {
 		Cooldown = 2,      -- seconds before it can trigger again
 	},
 
-	-- The device is worn at your waist (right hip) instead of held out.
-	-- pos = how far right / up / forward from your waist (negative Z = in front).
-	-- Tweak these if it sits too high, low, or far out.
-	Waist = {
+	-- While the device is UNEQUIPPED it sits on your waist (a holster copy).
+	-- Equip it and it moves to your hand; unequip and it goes back.
+	-- pos = right / up / forward from your waist (negative Z = in front).
+	-- rot = degrees. Scale shrinks the holstered copy. Tweak if it clips.
+	Holster = {
 		Enabled = true,
-		R6  = { pos = Vector3.new(1.6, -0.6, -2.6), rot = Vector3.new(0, 0, 0) },
-		R15 = { pos = Vector3.new(1.6, -0.3, -2.6), rot = Vector3.new(0, 0, 0) },
+		Scale = 0.6,
+		R6  = { pos = Vector3.new(2.3, -1.4, 0.1), rot = Vector3.new(-90, 0, 0) },
+		R15 = { pos = Vector3.new(2.1, -0.9, 0), rot = Vector3.new(-90, 0, 0) },
 	},
 
 	-- How far past the portal edge you land (so you never land inside it).
@@ -2312,6 +2314,82 @@ end
 
 
 ---------------------------------------------------------------------
+-- HOLSTER  (a copy of the device that sits on your waist while unequipped)
+---------------------------------------------------------------------
+
+local function buildHolster(gun)
+	local cfg = CONFIG.Holster
+	local character = player.Character
+
+	if not cfg or not cfg.Enabled or not character then return nil end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local isR6 = humanoid and humanoid.RigType == Enum.HumanoidRigType.R6
+	local waistPart = character:FindFirstChild("LowerTorso") or character:FindFirstChild("Torso")
+
+	if not waistPart then return nil end
+
+	-- copy the tool's parts into a plain model (a Tool in the character would equip itself)
+	local copy = gun.tool:Clone()
+	local model = Instance.new("Model")
+	model.Name = "PortalDeviceHolster"
+
+	for _, child in ipairs(copy:GetChildren()) do
+		child.Parent = model
+	end
+
+	copy:Destroy()
+
+	for _, item in ipairs(model:GetDescendants()) do
+		if item:IsA("SurfaceGui") or item:IsA("PointLight")
+			or item:IsA("ParticleEmitter") or item:IsA("Sound") then
+			item:Destroy()
+		elseif item:IsA("BasePart") then
+			item.Anchored = false
+			item.CanCollide = false
+			item.CanTouch = false
+			item.CanQuery = false
+			item.Massless = true
+		end
+	end
+
+	local handle = model:FindFirstChild("Handle")
+
+	if not handle then
+		model:Destroy()
+		return nil
+	end
+
+	model.PrimaryPart = handle
+
+	pcall(function()
+		model:ScaleTo(cfg.Scale or 1)
+	end)
+
+	local data = isR6 and cfg.R6 or cfg.R15
+
+	local weld = Instance.new("Weld")
+	weld.Name = "HolsterWeld"
+	weld.Part0 = waistPart
+	weld.Part1 = handle
+	weld.C0 = CFrame.new(data.pos * gun.toolScale)
+		* CFrame.Angles(math.rad(data.rot.X), math.rad(data.rot.Y), math.rad(data.rot.Z))
+	weld.Parent = handle
+
+	return model
+end
+
+-- show the waist copy when unequipped, hide it when the gun is in your hand
+local function setHolster(visible)
+	local holster = currentGun and currentGun.holster
+	local character = player.Character
+
+	if not holster then return end
+
+	holster.Parent = (visible and character) or nil
+end
+
+---------------------------------------------------------------------
 -- PORTAL VISUALS
 ---------------------------------------------------------------------
 
@@ -3007,7 +3085,6 @@ local function animRestore()
 	end
 
 	anim.joints = nil
-	anim.gripWeld = nil
 
 	for _, track in pairs(anim.tracks) do
 		pcall(function()
@@ -3195,31 +3272,7 @@ local function animUpdate(dt, t)
 				)
 		end
 
-		-- wear it at the waist: re-aim the hand's grip weld at the torso
-		local character = player.Character
-		local waist = CONFIG.Waist
-		local waistPart = character
-			and (character:FindFirstChild("LowerTorso") or character:FindFirstChild("Torso"))
-		local gripWeld
-
-		if waist and waist.Enabled and equipped and waistPart then
-			gripWeld = anim.gripWeld
-
-			if not (gripWeld and gripWeld.Parent) then
-				gripWeld = character:FindFirstChild("RightGrip", true)
-				anim.gripWeld = gripWeld
-			end
-		end
-
-		if gripWeld and gripWeld:IsA("JointInstance") then
-			local data = anim.rig == "R6" and waist.R6 or waist.R15
-
-			gripWeld.Part0 = waistPart
-			gripWeld.C0 = CFrame.new(data.pos * gun.toolScale)
-				* CFrame.Angles(math.rad(data.rot.X), math.rad(data.rot.Y), math.rad(data.rot.Z))
-				* gun.baseGrip
-			gripWeld.C1 = target
-		elseif gun.tool.Grip ~= target then
+		if gun.tool.Grip ~= target then
 			gun.tool.Grip = target
 		end
 	end
@@ -3570,6 +3623,7 @@ end)
 local function onEquip()
 	equipped = true
 	panel.Visible = true
+	setHolster(false)
 
 	applyTint(true)
 	refreshUI()
@@ -3594,6 +3648,7 @@ end
 local function onUnequip()
 	equipped = false
 	panel.Visible = false
+	setHolster(true)
 	UI.closeWindow()
 	crosshair.Visible = false
 
@@ -3626,6 +3681,10 @@ local function giveGun()
 	if currentGun then
 		pcall(function()
 			currentGun.tool:Destroy()
+
+			if currentGun.holster then
+				currentGun.holster:Destroy()
+			end
 		end)
 	end
 
@@ -3644,6 +3703,9 @@ local function giveGun()
 	gun.tool.Activated:Connect(fire)
 
 	gun.tool.Parent = backpack
+
+	gun.holster = buildHolster(gun)
+	setHolster(true)
 
 end
 
@@ -3733,6 +3795,10 @@ env.__PortalGunCleanup = function()
 	if currentGun then
 		pcall(function()
 			currentGun.tool:Destroy()
+
+			if currentGun.holster then
+				currentGun.holster:Destroy()
+			end
 		end)
 	end
 
